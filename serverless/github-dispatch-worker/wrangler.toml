@@ -1,0 +1,9 @@
+name = "appforge"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+GITHUB_OWNER = "Carnoblox"
+GITHUB_REPOSITORY = "appforge"
+# Restrinja depois para a origem publicada do AppForge. Durante o teste, * permite a origem web.
+ALLOWED_ORIGIN = "*"

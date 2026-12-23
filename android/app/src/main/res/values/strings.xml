@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">AppForge</string>
+    <string name="title_activity_main">AppForge</string>
+    <string name="package_name">br.com.devsouza.appforge</string>
+    <string name="custom_url_scheme">br.com.devsouza.appforge</string>
+</resources>

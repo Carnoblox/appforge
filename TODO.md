@@ -1,0 +1,22 @@
+# Entregas do AppForge
+
+- [x] Configurador visual de site/arquivos com fonte por URL e upload de projeto.
+- [x] Configuração de sincronização: atualização automática ou versão congelada.
+- [x] Controle de orientação: paisagem, retrato ou escolha do usuário.
+- [x] Tela cheia com modo imersivo ou barras do sistema.
+- [x] Personalização de navegação, identidade visual e experiência de abertura.
+- [x] Prévia interativa em moldura de celular com estado derivado das configurações.
+- [x] Opções de distribuição, checklist de publicação e validações.
+- [x] Resumo de configuração, salvamento local e exportação de manifesto JSON.
+- [x] Dashboard autenticado em `/dashboard` para listar os projetos do Firestore do usuário, buscar por nome, abrir/editar, duplicar, excluir com confirmação e criar um novo aplicativo.
+- [x] Salvamento híbrido: Firestore para usuários autenticados e fallback local para visitantes ou quando a nuvem estiver indisponível.
+- [x] Geração local de pacote ZIP com manifesto JSON, wrapper HTML, arquivos de projeto selecionados, service worker e página offline conforme a configuração.
+- [x] Prévia expandida com navegação demonstrável, dados derivados da configuração e botão de teste funcional.
+- [x] Validação de URL, restauração do rascunho local e menu de ações para exportar, limpar e restaurar configurações.
+- [x] Upload de arquivos de projeto, ícone e splash para o Firebase Storage quando o usuário está autenticado.
+- [x] Projeto Android nativo baseado em Capacitor, com identificador `br.com.devsouza.appforge`, ícone adaptativo AppForge e comandos de sincronização/execução.
+- [x] Workflow privado do GitHub Actions para compilar o APK de produção assinado usando Secrets, sem armazenar a keystore no Firebase.
+- [x] Botão **Gerar APK** abre o workflow Android e exporta os parâmetros atuais em JSON para uso pelo celular.
+- [x] Worker serverless opcional para disparar o GitHub Actions sem expor PAT no frontend ou no APK, com fallback manual quando a URL não estiver configurada.
+- [ ] Configurar assinatura de release e gerar APK/AAB em uma máquina com Android SDK e keystore do proprietário.
+- [ ] Enviar a configuração e os assets do projeto do usuário ao workflow para gerar o APK final configurado, não apenas o shell do AppForge.

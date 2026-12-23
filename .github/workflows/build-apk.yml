@@ -1,0 +1,261 @@
+name: Build APK assinado
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Versão exibida no APK"
+        required: true
+        default: "1.0.0"
+        type: string
+      app_name:
+        description: "Nome exibido no aplicativo"
+        required: true
+        default: "Meu aplicativo"
+        type: string
+      package_name:
+        description: "Identificador Android, por exemplo br.com.exemplo.app"
+        required: true
+        default: "br.com.exemplo.app"
+        type: string
+      source_url:
+        description: "URL https/http que será aberta no aplicativo"
+        required: true
+        default: "https://example.com"
+        type: string
+      orientation:
+        description: "Orientação da tela"
+        required: true
+        default: "user"
+        type: choice
+        options:
+          - user
+          - portrait
+          - landscape
+      fullscreen:
+        description: "Abrir em tela cheia"
+        required: true
+        default: false
+        type: boolean
+      cache:
+        description: "Ativar cache local"
+        required: true
+        default: true
+        type: boolean
+      offline_page:
+        description: "Incluir página offline"
+        required: true
+        default: true
+        type: boolean
+      primary_color:
+        description: "Cor principal em hexadecimal"
+        required: true
+        default: "#5d5cf6"
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  KEYSTORE_PATH: ${{ github.workspace }}/android/app/release.keystore
+
+jobs:
+  build-apk:
+    name: Compilar APK de produção
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Configurar pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.0
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Configurar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+
+      - name: Instalar dependências
+        run: pnpm install --frozen-lockfile
+
+      - name: Validar credenciais de assinatura
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for value in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!value}" ]; then
+              echo "Secret ausente: $value"
+              exit 1
+            fi
+          done
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+
+      - name: Validar e preparar configuração do aplicativo
+        env:
+          APP_NAME_INPUT: ${{ inputs.app_name }}
+          APP_PACKAGE_INPUT: ${{ inputs.package_name }}
+          APP_SOURCE_URL_INPUT: ${{ inputs.source_url }}
+          APP_ORIENTATION_INPUT: ${{ inputs.orientation }}
+          APP_FULLSCREEN_INPUT: ${{ inputs.fullscreen }}
+          APP_CACHE_INPUT: ${{ inputs.cache }}
+          APP_OFFLINE_PAGE_INPUT: ${{ inputs.offline_page }}
+          APP_PRIMARY_COLOR_INPUT: ${{ inputs.primary_color }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re
+          from urllib.parse import urlparse
+          name = os.environ["APP_NAME_INPUT"].strip()
+          package = os.environ["APP_PACKAGE_INPUT"].strip()
+          source = os.environ["APP_SOURCE_URL_INPUT"].strip()
+          orientation = os.environ["APP_ORIENTATION_INPUT"].strip()
+          color = os.environ["APP_PRIMARY_COLOR_INPUT"].strip()
+          parsed = urlparse(source)
+          if not name or len(name) > 50:
+              raise SystemExit("app_name precisa ter entre 1 e 50 caracteres")
+          if not re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+", package):
+              raise SystemExit("package_name inválido")
+          if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+              raise SystemExit("source_url precisa ser uma URL http(s) válida")
+          if orientation not in {"user", "portrait", "landscape"}:
+              raise SystemExit("orientation inválida")
+          if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+              raise SystemExit("primary_color precisa estar no formato #RRGGBB")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              for key, value in {
+                  "APP_NAME": name,
+                  "APP_PACKAGE_NAME": package,
+                  "APP_SOURCE_URL": source,
+                  "APP_ORIENTATION": orientation,
+                  "APP_FULLSCREEN": os.environ["APP_FULLSCREEN_INPUT"].lower(),
+                  "APP_CACHE": os.environ["APP_CACHE_INPUT"].lower(),
+                  "APP_OFFLINE_PAGE": os.environ["APP_OFFLINE_PAGE_INPUT"].lower(),
+                  "APP_PRIMARY_COLOR": color,
+              }.items():
+                  env.write(f"{key}={value}\n")
+          PY
+
+      - name: Aplicar identidade, versão e orientação no projeto Android
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+
+          nome = os.environ["APP_NAME"]
+          pacote = os.environ["APP_PACKAGE_NAME"]
+          orientacao = os.environ["APP_ORIENTATION"]
+          versao = os.environ["VERSION_NAME"].replace('"', "").replace("'", "")
+
+          def trocar(texto, padrao, novo, rotulo):
+              resultado, total = re.subn(padrao, novo, texto, count=1)
+              if total == 0:
+                  raise SystemExit("nao encontrei " + rotulo + " para personalizar")
+              return resultado
+
+          # versao: versionName do input e versionCode derivado dele
+          gradle = Path("android/app/build.gradle")
+          texto = gradle.read_text()
+          texto = trocar(texto, r'versionName "[^"]*"', 'versionName "' + versao + '"', "versionName")
+          partes = re.match(r"(\d+)\.(\d+)\.(\d+)", versao)
+          codigo = int(partes.group(1)) * 10000 + int(partes.group(2)) * 100 + int(partes.group(3)) if partes else 1
+          texto = trocar(texto, r"versionCode \d+", "versionCode " + str(codigo), "versionCode")
+          gradle.write_text(texto)
+
+          # nome e identificador nas strings do Android
+          strings = Path("android/app/src/main/res/values/strings.xml")
+          xml = strings.read_text()
+          seguro = nome.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+          xml = trocar(xml, r'(<string name="app_name">)[^<]*(</string>)', r'\g<1>' + seguro + r'\g<2>', "app_name")
+          xml = trocar(xml, r'(<string name="title_activity_main">)[^<]*(</string>)', r'\g<1>' + seguro + r'\g<2>', "title_activity_main")
+          xml = trocar(xml, r'(<string name="package_name">)[^<]*(</string>)', r'\g<1>' + pacote + r'\g<2>', "package_name")
+          xml = trocar(xml, r'(<string name="custom_url_scheme">)[^<]*(</string>)', r'\g<1>' + pacote + r'\g<2>', "custom_url_scheme")
+          strings.write_text(xml)
+
+          # orientacao travada de verdade na activity
+          if orientacao in {"portrait", "landscape"}:
+              manifest = Path("android/app/src/main/AndroidManifest.xml")
+              texto = manifest.read_text()
+              if "android:screenOrientation" in texto:
+                  texto = re.sub(r'android:screenOrientation="[^"]*"', 'android:screenOrientation="' + orientacao + '"', texto)
+              else:
+                  texto, total = re.subn(
+                      r"(<activity\b[^>]*)>",
+                      lambda m: m.group(1) + '\n            android:screenOrientation="' + orientacao + '">',
+                      texto,
+                      count=1,
+                  )
+                  if total == 0:
+                      raise SystemExit("nao encontrei a activity para aplicar a orientacao")
+              manifest.write_text(texto)
+              print("orientacao aplicada: " + orientacao)
+
+          # o APK carrega o site direto no WebView.
+          # iframe quebra em site com X-Frame-Options ou CSP frame-ancestors.
+          origem = os.environ["APP_SOURCE_URL"]
+          Path("capacitor.config.ts").write_text(
+              'import type { CapacitorConfig } from "@capacitor/cli";\n\n'
+              "const config: CapacitorConfig = {\n"
+              '  appId: "' + pacote + '",\n'
+              "  appName: " + json.dumps(nome, ensure_ascii=False) + ",\n"
+              '  webDir: "dist",\n'
+              "  android: { allowMixedContent: false },\n"
+              "  server: {\n"
+              "    url: " + json.dumps(origem, ensure_ascii=False) + ",\n"
+              '    androidScheme: "https",\n'
+              '    allowNavigation: ["*"],\n'
+              "  },\n"
+              "};\n\n"
+              "export default config;\n"
+          )
+          print("carrega direto: " + origem)
+
+          print("versionName=" + versao + " versionCode=" + str(codigo) + " package=" + pacote)
+          PY
+
+      - name: Gerar wrapper personalizado e sincronizar Android
+        run: |
+          node scripts/create-android-wrapper.mjs
+          pnpm exec cap sync android
+
+      - name: Compilar APK assinado
+        env:
+          APP_KEYSTORE_FILE: ${{ env.KEYSTORE_PATH }}
+          APP_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          APP_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          APP_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          APP_PACKAGE_NAME: ${{ inputs.package_name }}
+          APP_NAME: ${{ inputs.app_name }}
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Publicar APK para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: appforge-${{ inputs.version_name }}-signed-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
